@@ -29,6 +29,8 @@
 >
 > This repository is released under the [MIT Licence](LICENSE). See the licence for the full terms.
 
+**Live demo:** <https://govuk-frontend-example-lean-wktjy6gueq-nw.a.run.app/>
+
 **Lean** specialised line of the GDS-compliant frontend template: **Lean 4** generates HTML natively; **[GOV.UK Frontend](https://frontend.design-system.service.gov.uk/)** macros/`template.njk` are the behaviour reference — **no** React/Vue/Angular/Svelte for UI. Official fixtures enable **HTML parity** of Lean output vs every fixture `html`. Node is used only to pin `govuk-frontend`, compile Sass, and run shared baseline tests — not to render HTML at request time.
 
 Language-agnostic sibling (shared playbooks): [Nooshu/govuk-frontend-example](https://github.com/Nooshu/govuk-frontend-example). Sync: [`docs/syncing-from-template.md`](docs/syncing-from-template.md).
