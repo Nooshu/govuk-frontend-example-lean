@@ -180,7 +180,8 @@ private def writeText (app : App) (req : Request Body.Stream) (status : Status) 
     | .error e =>
       return ← (Response.withStatus .internalServerError |>.text e)
   let builder := applyHeaderList (Response.withStatus status) headers
-  builder.text text
+  -- Prefer fromBytes: `.text`/`.html`/`.bytes` append a second Content-Type (breaks nosniff).
+  builder.fromBytes text.toUTF8
 
 private def writeRedirect (app : App) (req : Request Body.Stream) (location : String)
     (session : Session) : ContextAsync (Response Body.Any) := do
@@ -194,7 +195,7 @@ private def writeRedirect (app : App) (req : Request Body.Stream) (location : St
     applyHeaderList (Response.withStatus .seeOther) headers
       |>.header! "Set-Cookie" cookie
       |>.header! "Location" location
-  builder.text ""
+  builder.fromBytes ByteArray.empty
 
 private def writePage (app : App) (req : Request Body.Stream) (view : View) (session : Session) :
     ContextAsync (Response Body.Any) := do
@@ -217,9 +218,9 @@ private def writePage (app : App) (req : Request Body.Stream) (view : View) (ses
     match req.line.headers.get? (Header.Name.ofString! "if-none-match") with
     | some v =>
       if v.value == etag then
-        return ← (builder |>.status .notModified |>.text "")
+        return ← (builder |>.status .notModified |>.fromBytes ByteArray.empty)
     | none => pure ()
-  builder.html html
+  builder.fromBytes html.toUTF8
 
 private def writeOutcome (app : App) (req : Request Body.Stream) (outcome : Outcome)
     (session : Session) : ContextAsync (Response Body.Any) := do
@@ -233,14 +234,13 @@ private def writeOutcome (app : App) (req : Request Body.Stream) (outcome : Outc
     let mut builder := applyHeaderList (Response.withStatus status) headers
     if isDocument kind then
       builder := builder.header! "X-Robots-Tag" robotsTag
-    if contentType.startsWith "text/html" then builder.html body
-    else builder.text body
+    builder.fromBytes body.toUTF8
   | .bytes status body contentType kind =>
     let headers ← match applyHeaders app.policy kind (isSecure req) false (some contentType) with
       | .ok h => pure h
       | .error e => return ← (Response.withStatus .internalServerError |>.text e)
     let builder := applyHeaderList (Response.withStatus status) headers
-    builder.bytes body
+    builder.fromBytes body
 
 private def returnToCheckAnswers (req : Request Body.Stream) : String :=
   if queryGet req "return" == "check-answers" then "check-answers" else ""
