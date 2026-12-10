@@ -1,0 +1,29 @@
+name = "GovukFrontendExample"
+version = "0.1.0"
+defaultTargets = ["GovukFrontendExample", "govuk-example"]
+testDriver = "serviceTest"
+
+[[lean_lib]]
+name = "GovukFrontendExample"
+roots = ["GovukFrontendExample", "Govuk", "GovukExample"]
+globs = ["GovukFrontendExample", "Govuk.+", "GovukExample.+"]
+
+[[lean_exe]]
+name = "govuk-example"
+root = "Main"
+supportInterpreter = true
+
+[[lean_exe]]
+name = "fixture-parity"
+root = "FixtureParity"
+supportInterpreter = true
+
+[[lean_exe]]
+name = "serviceTest"
+root = "ServiceTest"
+supportInterpreter = true
+
+[[lean_exe]]
+name = "hello-http"
+root = "HelloMain"
+supportInterpreter = true
