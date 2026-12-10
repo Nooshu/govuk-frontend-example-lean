@@ -2,13 +2,13 @@
   Component catalogue descriptions and fixture selection helpers.
 -/
 
+import Govuk.Fixtures
 import Govuk.Params
-import Lean.Data.Json
 import Std.Data.HashMap
 
 namespace GovukExample.Catalogue
 
-open Lean
+open Govuk.Fixtures
 open Std
 
 def designSystem : String := "https://design-system.service.gov.uk/components"
@@ -21,12 +21,8 @@ structure ComponentInfo where
   url : String
 deriving Repr, Inhabited
 
-structure Fixture where
-  name : String
-  html : String
-  options : Params
-  hidden : Bool := false
-deriving Inhabited
+/-- Re-export the full fixture type (name, options, html, description, hidden). -/
+abbrev Fixture := Govuk.Fixtures.Fixture
 
 private def details : Array (String × String × String × Option String) := #[
   ("accordion", "Accordion", "Lets users show and hide sections of related content.", none),
@@ -141,51 +137,30 @@ private def validName (name : String) : Bool :=
   !name.isEmpty && name.all fun c =>
     ('a' ≤ c && c ≤ 'z') || ('0' ≤ c && c ≤ '9') || c == '-'
 
-/-- Minimal fixture loader: reads fixtures.json and keeps html + name + hidden. Options stay empty. -/
-def loadFixtures (componentsRoot : System.FilePath) (name : String) : IO (Array Fixture) := do
-  unless validName name do return #[]
-  let file := componentsRoot / name / "fixtures.json"
-  unless ← file.pathExists do return #[]
-  let raw ← IO.FS.readFile file
-  match Json.parse raw with
-  | .error _ => return #[]
-  | .ok j =>
-    match j.getObjVal? "fixtures" with
-    | .error _ => return #[]
-    | .ok (.arr arr) =>
-      return arr.filterMap fun item =>
-        match item.getObjValAs? String "name", item.getObjValAs? String "html" with
-        | .ok n, .ok html =>
-          let hidden :=
-            match item.getObjValAs? Bool "hidden" with
-            | .ok b => b
-            | _ => false
-          some { name := n, html, options := Params.empty, hidden }
-        | _, _ => none
-    | .ok _ => return #[]
-
 structure Library where
   componentsRoot : System.FilePath
   names : Array String
   cache : IO.Ref (HashMap String (Array Fixture))
 
 def Library.load (componentsRoot : System.FilePath) : IO Library := do
-  let entries ← componentsRoot.readDir
-  let names :=
-    (entries.filterMap fun e =>
-      if validName e.fileName then some e.fileName else none).qsort (· < ·)
+  let discovered ← fixtureComponents componentsRoot
+  let names := discovered.filter validName
   let cache ← IO.mkRef ({} : HashMap String (Array Fixture))
   return { componentsRoot, names, cache }
 
 def Library.fixtureSet (self : Library) (name : String) : IO (Option (Array Fixture)) := do
+  unless validName name do return none
   let cache ← self.cache.get
   match cache[name]? with
   | some fs => return some fs
   | none =>
-    let fs ← loadFixtures self.componentsRoot name
-    if fs.isEmpty then return none
-    self.cache.modify (·.insert name fs)
-    return some fs
+    try
+      let set ← Govuk.Fixtures.loadFixtures self.componentsRoot name
+      if set.fixtures.isEmpty then return none
+      self.cache.modify (·.insert name set.fixtures)
+      return some set.fixtures
+    catch _ =>
+      return none
 
 def Library.fixture (self : Library) (name : String) (fixtureName : Option String) :
     IO (Option Fixture) := do

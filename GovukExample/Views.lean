@@ -233,8 +233,13 @@ def componentsView (catalogue : Array ComponentInfo) : View :=
     context := newParams #[("components", .arr components)]
   }
 
-def componentView (info : ComponentInfo) (fixture : Fixture) (_fixtures : Array Fixture)
+def componentView (info : ComponentInfo) (fixture : Fixture) (fixtures : Array Fixture)
     (rendered : String) (parity : Params) : View :=
+  let fixtureLinks := fixtures.map fun f =>
+    vObj (newParams #[
+      ("name", vStr f.name),
+      ("current", .bool (f.name == fixture.name))
+    ])
   {
     template := "component"
     heading := info.title
@@ -243,8 +248,9 @@ def componentView (info : ComponentInfo) (fixture : Fixture) (_fixtures : Array 
       ("componentName", vStr info.name),
       ("componentTitle", vStr info.title),
       ("designSystemUrl", vStr info.url),
-      ("description", vStr info.description),
+      ("description", vStr fixture.description),
       ("fixtureName", vStr fixture.name),
+      ("fixtures", .arr fixtureLinks),
       ("rendered", safe rendered),
       ("parity", vObj parity)
     ]

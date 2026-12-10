@@ -42,6 +42,21 @@ def escapeHtml (text : String) : String :=
   text.replace "&" "&amp;" |>.replace "<" "&lt;" |>.replace ">" "&gt;"
     |>.replace "\"" "&quot;" |>.replace "'" "&#39;"
 
+/-- RFC 3986 query escape (UTF-8 bytes; unreserved characters stay literal). -/
+def queryEscape (text : String) : String :=
+  Id.run do
+    let hex := "0123456789ABCDEF".toList.toArray
+    let mut out := ""
+    for b in text.toUTF8 do
+      let c := Char.ofNat b.toNat
+      if ('A' ≤ c && c ≤ 'Z') || ('a' ≤ c && c ≤ 'z') || ('0' ≤ c && c ≤ '9')
+          || c == '-' || c == '.' || c == '_' || c == '~' then
+        out := out.push c
+      else
+        let n := b.toNat
+        out := out.push '%' |>.push hex[n / 16]! |>.push hex[n % 16]!
+    return out
+
 def pageTitle (heading serviceName : String) (hasErrors : Bool) : String :=
   let titlePrefix := if hasErrors then "Error: " else ""
   if heading == serviceName then s!"{titlePrefix}{serviceName} – GOV.UK"
@@ -245,7 +260,7 @@ private def contentFor (self : Pages) (view : View) (csrf : String) : String :=
     twoThirds #[
       headingHtml view.heading,
       bodyP s!"GOV.UK Frontend {escapeHtml self.frontendVersion} components rendered by this Lean service.",
-      bodyP "Each page shows one fixture from the official package.",
+      bodyP "This page lists links only — each component page shows versions (fixtures) and a live preview.",
       "<ul class=\"govuk-list\">",
       String.intercalate "\n" lis.toList,
       "</ul>"
@@ -253,22 +268,70 @@ private def contentFor (self : Pages) (view : View) (csrf : String) : String :=
   | "component" =>
     Id.run do
       let title := ctxStr ctx "componentTitle"
+      let name := ctxStr ctx "componentName"
       let fixtureName := ctxStr ctx "fixtureName"
       let rendered := ctxStr ctx "rendered"
       let designUrl := ctxStr ctx "designSystemUrl"
       let description := ctxStr ctx "description"
+      let displayTitle := if title != "" then title else view.heading
       let mut parts : Array String := #[
-        headingHtml (if title != "" then title else view.heading),
-        bodyP "This page renders one official fixture through Govuk.Render.",
-        bodyP s!"<a class=\"govuk-link\" href=\"{escapeHtml designUrl}\">View in the Design System</a>",
-        "<h2 class=\"govuk-heading-m\">Current version</h2>",
-        bodyP (escapeHtml fixtureName),
+        headingHtml displayTitle,
+        bodyP s!"Preview of the Lean renderer for this component. Choose a version below to compare the Lean HTML with the official fixture from GOV.UK Frontend {escapeHtml self.frontendVersion}.",
+        bodyP s!"<a class=\"govuk-link\" href=\"{escapeHtml designUrl}\">{escapeHtml displayTitle} on the GOV.UK Design System</a>",
+        s!"<h2 class=\"govuk-heading-m\">Current version: {escapeHtml fixtureName}</h2>",
         component "notification-banner" (ctxGet ctx "parity")
       ]
       if description != "" then
         parts := parts.push (component "inset-text" (newParams #[("text", vStr description)]))
-      parts := parts.push s!"<div class=\"app-component-preview\">{rendered}</div>"
-      return twoThirds parts
+      parts := parts.push <| String.intercalate "\n" [
+        "<div class=\"app-component-preview\">",
+        "          <h3 class=\"govuk-heading-s\">Component preview</h3>",
+        "          <div class=\"app-component-preview__frame\">",
+        s!"            {rendered}",
+        "          </div>",
+        "        </div>"
+      ]
+      let fixtureItems :=
+        match ctx.get "fixtures" with
+        | .arr arr => arr
+        | _ => #[]
+      let versionLinks := fixtureItems.filterMap fun v =>
+        match v with
+        | .obj entries =>
+          let getStr (k : String) :=
+            match entries.find? (·.1 == k) with
+            | some (_, .str s) => s
+            | _ => ""
+          let current :=
+            match entries.find? (·.1 == "current") with
+            | some (_, .bool b) => b
+            | _ => false
+          let label := escapeHtml (getStr "name")
+          let fixtureQ := queryEscape (getStr "name")
+          some <|
+            if current then
+              String.intercalate "\n" [
+                "<li>",
+                s!"              <strong aria-current=\"true\">{label}</strong>",
+                s!"              {component "tag" (newParams #[("text", vStr "Current")])}",
+                "            </li>"
+              ]
+            else
+              String.intercalate "\n" [
+                "<li>",
+                s!"              <a class=\"govuk-link\" href=\"/components/{escapeHtml name}?fixture={escapeHtml fixtureQ}\">{label}</a>",
+                "            </li>"
+              ]
+        | _ => none
+      parts := parts.push "<h2 class=\"govuk-heading-m\">Versions (Fixtures)</h2>"
+      parts := parts.push <| String.intercalate "\n" ([
+        "<nav aria-label=\"Versions\">",
+        "          <ul class=\"govuk-list\">"
+      ] ++ versionLinks.toList.map (fun l => "            " ++ l) ++ [
+        "          </ul>",
+        "        </nav>"
+      ])
+      return fullWidth parts
   | "examples" =>
     twoThirds #[
       headingHtml view.heading,
