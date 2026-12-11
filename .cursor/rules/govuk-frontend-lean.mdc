@@ -1,0 +1,282 @@
+---
+description: Build a GOV.UK Frontend compatible server-rendered implementation using Lean 4 and Std.Http
+alwaysApply: true
+---
+
+# Project goal
+
+Build a server-rendered UK government service using **Lean 4** that produces HTML compatible with GOV.UK Frontend.
+
+The project demonstrates that GOV.UK Frontend does not depend on Nunjucks, Node.js, or a client-side frontend framework.
+
+Official GOV.UK Frontend fixtures for the **pinned** version define rendering correctness.
+
+Target **100% fixture parity** for every implemented component (`lake exe fixture-parity` — all 716 fixtures).
+
+Live demo: https://govuk-frontend-example-lean-wktjy6gueq-nw.a.run.app/
+
+# Architecture
+
+```text
+GOV.UK Frontend fixture (fixtures.json)
+        |
+        v
+Govuk.Params / fixture options
+        |
+        v
+Govuk.Render (native ports in Govuk/)
+        |
+        v
+GovukExample.Pages / Views
+        |
+        v
+Std.Http.Server response
+        |
+        v
+Byte-for-byte string comparison
+        |
+        v
+Expected fixture html
+```
+
+The application must server-render the complete core experience.
+
+JavaScript may progressively enhance HTML via official GOV.UK Frontend JS (`initAll()`).
+
+Do **not** build a client-rendered SPA.
+
+# Technology
+
+Use:
+
+- Lean **4.36.0** (see `lean-toolchain`; install via [elan](https://github.com/leanprover/elan))
+- Lake (`lakefile.toml`)
+- `Std.Http.Server` (`Handler` / `onRequest`)
+- Native component ports in `Govuk/`
+- Application modules in `GovukExample/`
+- `lake build`, `lake test`, `lake exe fixture-parity` / `govuk-example`
+- Node **only** for `govuk-frontend` pin, Sass, and shared baseline/docs tests
+- `openssl` at runtime for SHA-256 asset fingerprints (`GovukExample.Sha256`)
+
+Do **not** shell out to Node/Nunjucks for request-time HTML.
+
+Prefer Stdlib / Std.Http; keep the dependency surface tiny. See [safe-dependency-updates](../skills/safe-dependency-updates/SKILL.md).
+
+Typical commands:
+
+```sh
+PATH=$HOME/.elan/bin ELAN_NO_OVERRIDE_NOTICE=1 lake build govuk-example
+PATH=$HOME/.elan/bin ELAN_NO_OVERRIDE_NOTICE=1 lake exe fixture-parity
+PATH=$HOME/.elan/bin ELAN_NO_OVERRIDE_NOTICE=1 lake test
+npm ci && npm start
+npm test
+```
+
+# GOV.UK Frontend
+
+Pin an explicit version (currently **6.5.1** via `package.json` / lockfile).
+
+GOV.UK Frontend is authoritative for:
+
+- component behaviour and options
+- expected HTML (`fixtures.json`)
+- CSS (via this repo’s Sass pipeline — not long-term prebuilt `govuk-frontend.min.css`)
+- JavaScript, fonts, images, other assets
+- accessibility-related markup, ARIA, data attributes
+
+Do not reimplement Frontend CSS or client-side JS.
+
+# Component investigation
+
+Before implementing or changing a component:
+
+1. Read Design System guidance for that component.
+2. Inspect **every** fixture in that component’s `fixtures.json` for the pinned release.
+3. Inspect upstream `template.njk` / Nunjucks macros when behaviour is unclear.
+4. Port macro behaviour into `Govuk/` with Nunjucks-parity escaping (`&#39;`, `\` → `&#92;`).
+5. Prove byte-for-byte equality via `lake exe fixture-parity`.
+
+Never design around only the first or simplest fixture.
+
+Never edit fixture `html` to make tests pass. Never normalise HTML before comparing.
+
+# Value model (`Govuk.Params`)
+
+- Missing options: `.undef`
+- JSON `null`: `.null`
+- Trusted HTML: `safe html`
+- Numbers: `number "1.50"` preserving spelling
+- Booleans: `vBool true` / `vBool false`
+- Objects / attributes: ordered `Params` — **never** unordered maps when attribute order matters
+
+# Lean 4.36 conventions
+
+- Prefer small modules (`Govuk/`, `GovukExample/`) over god files.
+- Use `Id.run do` for local mutable builders; avoid `mut` outside `do`.
+- Watch Lean keywords when naming bindings (`meta`, `prefix`, `local`, `matches`, …).
+- String APIs: `trimAscii`, `take`, `drop`, `takeEnd`, `dropEnd` return `String.Slice` — use `.copy` when you need a `String`.
+- Prefer `String.ofList` over deprecated `String.mk`.
+- Details: [`docs/lean-conventions.md`](../../docs/lean-conventions.md).
+
+# Suggested layout
+
+```text
+Main.lean                 # govuk-example entry
+FixtureParity.lean
+ServiceTest.lean
+Govuk/
+  Render.lean
+  Params.lean
+  Nunjucks.lean
+  Attributes.lean
+  Fixtures.lean           # full loader (name, options, html, description, hidden)
+  Components/
+    Button.lean
+    Forms.lean
+    Chrome.lean
+    Lists.lean
+    Text.lean
+GovukExample/
+  App.lean                # routes, CSRF, response writing
+  Pages.lean / Views.lean
+  Catalogue.lean          # reuse Govuk.Fixtures; Versions list
+  Assets.lean / Baseline.lean / Sha256.lean
+  Service.lean / Session.lean / Config.lean
+baseline/
+styles/
+```
+
+Keep HTTP routing, journey/domain logic, component rendering, fixture loading, and tests separate.
+
+A component must be renderable without an HTTP request (`Govuk.Render` / `MustRender`).
+
+# HTTP responses (critical)
+
+`baseline` / `applyHeaders` already sets `Content-Type`.
+
+Std.Http helpers **append** another Content-Type:
+
+- `.bytes` → `application/octet-stream`
+- `.html` / `.text` → their own types
+
+Combined headers break browsers under `X-Content-Type-Options: nosniff` (CSS/JS blocked).
+
+**Always** finish responses with `Response.Builder.fromBytes` when Content-Type is already set.
+
+Do **not** call `.bytes`, `.html`, or `.text` after applying baseline headers.
+
+# Pages and catalogue
+
+- Page shells live in `GovukExample.Pages` / `Views` and call `MustRender` for GOV.UK blocks.
+- Never hand-paste `govuk-*` component markup into pages.
+- `/components` lists every component directory that ships `fixtures.json`.
+- `/components/{name}` must list **Versions (Fixtures)** for **every** fixture (including hidden), via `?fixture=`.
+- Catalogue loading must use `Govuk.Fixtures.loadFixtures` so `options` are preserved (empty options break previews/parity banners).
+- Demos are gated by `DEMOS_ENABLED` (true in production Docker / Cloud Run).
+
+# Escaping and security
+
+Ordinary `text` options must be escaped with Nunjucks-compatible rules (`Govuk.Nunjucks`).
+
+`html` options require an explicit trusted-HTML path (`safe`).
+
+Never mark arbitrary user input as trusted HTML.
+
+Never bypass escaping to make a fixture pass.
+
+CSRF, sessions, cookies, and response headers follow [`baseline/`](../../baseline/) and `GovukExample.Baseline`.
+
+Asset fingerprints use OpenSSL SHA-256 (`GovukExample.Sha256`) — keep `openssl` in the runtime image.
+
+# HTTP / process model
+
+- Single `govuk-example` process (`lake exe govuk-example` / `npm start`).
+- In-memory sessions are process-local — do not run multi-process hosts against that store.
+- Listen on `0.0.0.0:$PORT` as an **IPv4** address (Cloud Run).
+- Prefer PRG for form posts; keep validation messages exact (`GovukExample.Service`).
+
+# Assets and styles
+
+- Sass: `styles/` → `dist/stylesheets/application.css` (`npm run build:styles`).
+- No ad-hoc custom CSS outside the Sass pipeline; no `!important` in service CSS.
+- Fingerprinted CSS/JS URLs; preload only `.woff2` font paths from the stylesheet.
+- Progressive enhancement: core journey works without JS; keep `js-enabled` / `govuk-frontend-supported` and `initAll()`.
+
+# Testing
+
+```sh
+PATH=$HOME/.elan/bin ELAN_NO_OVERRIDE_NOTICE=1 lake exe fixture-parity
+PATH=$HOME/.elan/bin ELAN_NO_OVERRIDE_NOTICE=1 lake test
+npm test
+npm run verify
+```
+
+Tests must cover:
+
+- every official fixture (parity)
+- service validation messages (`lake test`)
+- baseline / Sass Node gates
+
+# Forbidden shortcuts
+
+Never:
+
+- modify an upstream fixture or expected `html`
+- special-case a fixture by name
+- hard-code expected fixture output into a component
+- copy pre-rendered fixture HTML into a component as the long-term approach
+- weaken comparison / normalise HTML to hide differences
+- invoke Nunjucks or Node at request time for component HTML
+- call another language’s GOV.UK implementation at runtime
+- use React, Vue, Angular, Svelte (etc.) for core GOV.UK markup
+- replace GOV.UK Frontend CSS/JS unnecessarily
+- use client JS to repair incorrect server HTML
+- use `Response.Builder.bytes` / `.html` / `.text` after baseline Content-Type is set
+
+If a fixture cannot be implemented correctly yet, leave the failure visible and document it.
+
+# CI and upgrades
+
+CI must install elan/toolchain, build Lean, and run the full fixture + service suite (plus npm baseline/docs checks). Parity failures fail CI.
+
+When upgrading GOV.UK Frontend:
+
+1. Update the pinned version and lockfile.
+2. Run fixture-parity against the new fixtures **without** changing ports first.
+3. Fix `Govuk/` (and pages) for legitimate upstream changes.
+4. Rerun everything; update docs if the public API changed.
+
+Follow [`.cursor/skills/safe-dependency-updates/SKILL.md`](../skills/safe-dependency-updates/SKILL.md). Do not start dependency work while CI is red.
+
+# Code quality
+
+Prefer:
+
+- small Lean modules and explicit namespaces
+- ordered `Params` for attributes
+- clear separation of Render vs Pages vs Service vs App
+- `fromBytes` for HTTP bodies when headers are already applied
+- focused commits with clear messages
+
+Avoid:
+
+- god modules
+- unordered maps for attribute HTML
+- pure-Lean SHA-256 over large assets at boot (use OpenSSL helper)
+- architecture copied blindly from TypeScript/Python/etc.
+
+Also follow `AGENTS.md`, [`docs/lean-conventions.md`](../../docs/lean-conventions.md), and [`docs/tech-stack.md`](../../docs/tech-stack.md).
+
+# Definition of done
+
+A component (or page change) is done when:
+
+- it is server-rendered via `Govuk.Render` / `MustRender`
+- no Nunjucks/Node runtime rendering is involved
+- official Frontend assets are used
+- every applicable fixture passes byte-for-byte
+- escaping and trusted HTML are correct
+- accessibility-related markup matches fixtures
+- catalogue Versions links work when demos are enabled
+- CSS/JS responses have a **single** correct Content-Type under `nosniff`
+- `lake` / `npm test` pass
